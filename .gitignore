@@ -1,0 +1,21 @@
+# Runtime files and local configuration
+.runtime/
+owner-code
+state.db*
+*.sqlite
+*.sqlite3
+shard/
+public/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.log
+*.bak*
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
