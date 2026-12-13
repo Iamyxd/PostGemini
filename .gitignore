@@ -19,3 +19,15 @@ public/
 venv/
 __pycache__/
 *.py[cod]
+
+# Owner dashboard, notifications and local backups
+dashboard.json
+notifications/
+state/
+backups/
+*.db
+*.db-*
+*.env
+*.tar.gz
+*.zip
+.DS_Store

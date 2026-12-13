@@ -35,6 +35,7 @@ from starlette.routing import Route
 
 from mcp import types
 from gateway_link import GatewayLink
+from control import Control
 from policy import Boundary, DEFAULT_SCOPE, SCOPES, oauth_request, origin, permissions, valid_redirect
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -482,7 +483,7 @@ async def revoke_endpoint(request: Request):
     return Response(status_code=200)
 
 async def healthz(request: Request):
-    return JSONResponse({"ok": True, "version": "1.2.0", "gateway_connected": gateway_link.connected})
+    return JSONResponse({"ok": True, "version": "2.0.0", "gateway_connected": gateway_link.connected})
 
 # ---------------------------------------------------------- published pages
 
@@ -490,7 +491,7 @@ _SLUG_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 async def serve_published(request: Request):
     slug = request.path_params["slug"]
-    if not _SLUG_RE.fullmatch(slug):
+    if not _SLUG_RE.fullmatch(slug) or not control.available(slug):
         return Response("not found", status_code=404)
     if boundary.page_host and request.url.netloc.lower() != boundary.page_host:
         return RedirectResponse(f"{PAGES}/p/{slug}", status_code=307, headers={"Referrer-Policy": "no-referrer"})
@@ -499,7 +500,7 @@ async def serve_published(request: Request):
     if os.path.dirname(path) != base or not os.path.isfile(path):
         return Response("not found", status_code=404)
     headers = {
-        "Cache-Control": "public, no-transform",
+        "Cache-Control": "private, no-store, no-transform",
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
     }
@@ -509,10 +510,14 @@ async def serve_published(request: Request):
 
 # ------------------------------------------------------------- MCP server
 
-mcp_server = Server("PostGemini", version="1.2.0")
+mcp_server = Server("PostGemini", version="2.0.0")
 
 gateway_link = GatewayLink(GATEWAY_SSE, log)
 task_mailbox = TaskMailbox(os.path.join(BASE_DIR, "shard"))
+control = Control(os.getenv("BRIDGE_ADMIN", ""), os.path.dirname(DB_PATH), PUBLIC_DIR, PAGES,
+                  task_mailbox, store, _owner_code_ok, gateway_link, WECHAT_SENDER_ID, log, boundary.trust_cf)
+if control.host and control.host in (*boundary.hosts, boundary.page_host):
+    raise RuntimeError("Use an independent admin origin")
 task_tools = [types.Tool(**definition) for definition in TASK_TOOLS.values()]
 
 PUBLISH_HTML_TOOL = types.Tool(
@@ -545,6 +550,9 @@ def _publish_html(arguments: dict):
     with open(os.path.join(PUBLIC_DIR, slug + ".html"), "xb") as f:
         f.write(data)
     url = "%s/p/%s" % (PAGES, slug)
+    title = arguments.get("title")
+    if isinstance(title, str) and title.strip():
+        control.page(slug, title=title.strip()[:160])
     log.info("publish_html: saved %d bytes", len(data))
     return [types.TextContent(type="text", text=url)]
 
@@ -583,6 +591,19 @@ call_existing_tool = mcp_server.request_handlers[types.CallToolRequest]
 
 
 async def dispatch_tool(rpc: types.CallToolRequest):
+    started = time.monotonic()
+    failed = True
+    try:
+        result = await _dispatch_tool(rpc)
+        failed = bool(result.root.isError)
+        return result
+    finally:
+        name = rpc.params.name
+        if name in TASK_TOOLS or name in ("publish_html", "wechat_reply", "wechat_typing", "wechat_send_file"):
+            control.metric(name, time.monotonic() - started, failed)
+
+
+async def _dispatch_tool(rpc: types.CallToolRequest):
     name = rpc.params.name
     request = mcp_server.request_context.request
     if not request or tool_scope(name) not in request.state.permissions:
@@ -595,20 +616,44 @@ async def dispatch_tool(rpc: types.CallToolRequest):
     try:
         if not client_id:
             raise TaskMailboxError("An authenticated OAuth client is required.")
-        data = await asyncio.to_thread(task_mailbox.call, name, rpc.params.arguments or {}, client_id)
+        args = rpc.params.arguments or {}
+        if name == "wait_for_task":
+            data = await task_mailbox.wait(args, client_id)
+            if not store.get_token("access_tokens", request.state.bearer):
+                raise TaskMailboxError("Authorization expired.")
+        else:
+            data = await asyncio.to_thread(task_mailbox.call, name, args, client_id)
     except TaskMailboxError as error:
         message = str(error)
     except Exception as error:
         log.error("task mailbox: %s failed (%s)", name, type(error).__name__)
         message = "Task mailbox storage error. Try again."
     else:
+        if name == "submit_result" and data["status"] == "done":
+            await queue_alert("done", data["task_id"], data["version"])
+        elif name == "ask_question":
+            await queue_alert("question", data["task_id"], data["question_id"])
         return types.ServerResult(types.CallToolResult(
             content=[types.TextContent(type="text", text=json.dumps(data, ensure_ascii=False))],
             structuredContent=data,
         ))
+    if name == "submit_result" and "error" in control.settings["alerts"]:
+        try:
+            item = await asyncio.to_thread(task_mailbox.inspect, args.get("task_id", ""))
+            if item["claimant_id"] == _hash(client_id)[:12]:
+                await queue_alert("error", item["id"], item["cursor"])
+        except (TaskMailboxError, TypeError, OSError):
+            pass
     return types.ServerResult(types.CallToolResult(
         content=[types.TextContent(type="text", text=message)], isError=True,
     ))
+
+
+async def queue_alert(kind, task_id, version):
+    try:
+        await asyncio.to_thread(control.enqueue, kind, task_id, version)
+    except OSError:
+        log.warning("Notification queue unavailable")
 
 
 mcp_server.request_handlers[types.CallToolRequest] = dispatch_tool
@@ -643,11 +688,13 @@ async def lifespan(app):
     async with session_manager.run():
         gateway_link.start()
         cleanup = asyncio.create_task(cleanup_loop())
+        notifications = asyncio.create_task(control.notifications())
         try:
             yield
         finally:
             cleanup.cancel()
-            await asyncio.gather(cleanup, return_exceptions=True)
+            notifications.cancel()
+            await asyncio.gather(cleanup, notifications, return_exceptions=True)
             await gateway_link.close()
 
 oauth_app = Starlette(routes=[
@@ -677,9 +724,13 @@ async def _send_json(send, status: int, body: dict, extra_headers=None):
 async def app(scope, receive, send):
     if scope["type"] != "http":
         return await oauth_app(scope, receive, send)
+    if control.host and Headers(scope=scope).getlist("host") == [control.host]:
+        return await control(scope, receive, send)
     rejection = boundary.check(scope)
     if rejection is not None:
         return await rejection(scope, receive, send)
+    if control.origin and scope["path"] in ("/admin", "/admin/"):
+        return await RedirectResponse(control.origin + "/")(scope, receive, send)
     if scope["path"] == "/mcp" or scope["path"].startswith("/mcp/"):
         auth = Headers(scope=scope).get("authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
@@ -693,6 +744,7 @@ async def app(scope, receive, send):
             **scope.get("state", {}),
             "task_mailbox_client_id": rec["client_id"],
             "permissions": permissions(rec["scope"] or DEFAULT_SCOPE),
+            "bearer": token,
         }
         scope = {**scope, "state": state}
         await session_manager.handle_request(scope, receive, send)

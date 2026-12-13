@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>PostGemini · 工作台</title>
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
+</head>
+<body>
+<main id="login" hidden>
+<section class="signin">
+<div class="art">
+<div class="brand"><img src="/mark.svg" alt="">PostGemini</div>
+<svg class="orbit" viewBox="0 0 450 340" aria-hidden="true">
+<defs>
+<linearGradient id="paper" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#b3aaff"/></linearGradient>
+<linearGradient id="shade" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#b2a2ff"/><stop offset="1" stop-color="#7062dc"/></linearGradient>
+<path id="spark" d="M0-35 Q4-5 35 0 Q4 5 0 35 Q-4 5-35 0 Q-4-5 0-35" fill="#fff"/>
+</defs>
+<g fill="none" stroke="#e4dcff" opacity=".46" transform="rotate(-26 225 170)">
+<ellipse cx="225" cy="170" rx="218" ry="97"/><ellipse cx="225" cy="170" rx="179" ry="142" stroke-dasharray="3 6"/>
+</g>
+<g transform="rotate(-12 225 170)">
+<path d="M108 134 218 53 Q228 46 238 55L343 134V277H108Z" fill="url(#shade)"/>
+<rect width="186" height="153" x="133" y="93" rx="13" fill="url(#paper)" transform="rotate(9 226 150)"/>
+<path d="M108 134 225 202 343 134V266Q343 277 331 277H120Q108 277 108 266Z" fill="url(#paper)"/>
+<path d="m110 273 101-83q14-12 28 0l102 83q-3 4-10 4H120q-7 0-10-4" fill="url(#paper)"/>
+</g><use href="#spark" transform="translate(229 113) scale(1.33)"/><use href="#spark" transform="translate(327 48) scale(.44)"/><use href="#spark" transform="translate(70 166) scale(.36)"/><use href="#spark" transform="translate(360 254) scale(.63)"/>
+</svg>
+<span class="artlabel">任务邮箱 &nbsp; / &nbsp; 私人工作台</span>
+</div>
+<form id="loginform">
+<div class="mobilebrand brand"><img src="/mark.svg" alt="">PostGemini</div>
+<h1>登录工作台</h1>
+<p>使用 MCP 授权时的 Owner Code 登录。</p>
+<label for="code">Owner Code</label>
+<input type="password" id="code" autocomplete="current-password" required maxlength="512" placeholder="输入所有者授权码">
+<div id="loginerror" role="alert"></div>
+<button class="primary" type="submit">登录 <span>→</span></button>
+<small>仅限所有者访问 · 登录有效期 8 小时</small>
+</form>
+</section>
+</main>
+<div id="shell" hidden>
+<aside><div class="brand"><img src="/mark.svg" alt="">PostGemini</div><nav></nav>
+<div class="sidefoot"><div class="sideOnline"></div><button data-do="logout">退出登录</button></div></aside>
+<main id="workspace"><header><div id="crumb"></div><div id="top"></div></header><div id="view"></div></main>
+</div>
+<dialog id="drawer"></dialog><dialog id="modal"></dialog>
+<div role="status" id="toast" hidden></div>
+</body></html>

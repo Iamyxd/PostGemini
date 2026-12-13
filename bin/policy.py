@@ -86,7 +86,7 @@ class Boundary:
             return Response(status_code=421)
         if path == "/mcp" or path.startswith("/mcp/") or (path == "/authorize" and scope["method"] == "POST"):
             origins = headers.getlist("origin")
-            allowed = [self.issuer] if path == "/authorize" else self.origins
+            allowed = [self.issuer, "null"] if path == "/authorize" else self.origins
             if origins and (len(origins) != 1 or origins[0] not in allowed):
                 return Response(status_code=403)
         if self.trust_cf and scope.get("client") and scope["client"][0] in ("127.0.0.1", "::1"):
